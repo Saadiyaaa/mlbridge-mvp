@@ -3,7 +3,9 @@
 从 colab-cli 会话存储选择目标 session，并在 0700 临时目录中创建仅包含
 该会话的 0600 存储供 ProxyCommand 使用；目录在请求结束后删除。
 连接时指定 ``-s NAME``，不使用 ``--rm``，不创建或停止实例；此行为依赖
-google-colab-cli 0.7.4 的会话解析机制。连接失败不代表 Worker 失败。
+google-colab-cli 0.7.4+（已在 0.8.1 复核）的会话解析机制。若 settings.toml
+配置了 ``[colab].auth``，会在 ProxyCommand 中附加顶层 ``--auth`` 参数。
+连接失败不代表 Worker 失败。
 
 使用已有 SSH 私钥，不自动生成；Host key 使用临时 known_hosts 与
 ``accept-new``，不保留跨请求的主机身份记录，无法提供持续的主机身份验证。
@@ -23,7 +25,7 @@ import tempfile
 from pathlib import Path
 
 from .colab_runner import SESSION
-from .core import BridgeError, config_dir
+from .core import BridgeError, config_dir, default_colab_auth
 
 _DEFAULT_IDENTITY_KEYS = ('id_ed25519', 'id_ecdsa')
 
@@ -182,8 +184,9 @@ def _isolated_copy(tmpdir: str, session: str, entry: dict) -> Path:
 
 
 def _ssh_argv(colab: str, config: Path, identity: Path, session: str,
-              remote_command: str) -> list[str]:
-    proxy = (f'{shlex.quote(colab)} --config {shlex.quote(str(config))}'
+              remote_command: str, *, auth: str | None = None) -> list[str]:
+    auth_part = f' --auth {shlex.quote(auth)}' if auth else ''
+    proxy = (f'{shlex.quote(colab)}{auth_part} --config {shlex.quote(str(config))}'
              ' ssh --proxy-mode -s ' + shlex.quote(session)
              + ' --identity ' + shlex.quote(str(identity)))
     return ['ssh', '-F', '/dev/null',
@@ -236,13 +239,15 @@ def ssh_observe(session: str, command: list[str] | None = None, *,
     entry = load_entry(session)                       # 连接前即拒绝缺失会话
     key = locate_identity(identity)
     colab = locate_colab()
+    auth = default_colab_auth(allow_missing_settings=True)
     if command is not None and not command:
         raise BridgeError('远端命令不能为空')
     remote_command = shlex.join(command if command is not None else default_snapshot_argv())
     with tempfile.TemporaryDirectory(prefix='mlbridge-observe-') as tmpdir:
         config = _isolated_copy(tmpdir, session, entry)
         try:
-            done = _run(_ssh_argv(colab, config, key, session, remote_command),
+            done = _run(_ssh_argv(colab, config, key, session, remote_command,
+                                  auth=auth),
                         timeout=timeout)
         except subprocess.TimeoutExpired as exc:
             raise BridgeError(

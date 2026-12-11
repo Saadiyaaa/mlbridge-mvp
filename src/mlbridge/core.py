@@ -17,6 +17,7 @@ from typing import Any
 IDENTITY = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$")
 SNAPSHOT = re.compile(r"^[a-f0-9]{8,64}$")
 GPU_CHOICES = frozenset({'T4', 'L4', 'A100', 'H100', 'G4', 'CPU', 'NONE'})
+COLAB_AUTH_CHOICES = frozenset({'oauth2', 'adc'})
 
 
 class BridgeError(RuntimeError):
@@ -116,6 +117,34 @@ def default_max_active_sessions() -> int:
         raise BridgeError(
             "settings.toml 的 colab.max_active_sessions 必须是非负整数（0=关闭检查）")
     return value
+
+
+def default_colab_auth(*, allow_missing_settings: bool = False) -> str | None:
+    """读取 Colab CLI 认证方式；未配置时返回 None（沿用 colab 默认值）。"""
+    path = config_dir() / "settings.toml"
+    if allow_missing_settings and not path.is_file():
+        return None
+    auth = _colab_settings().get("auth")
+    if auth is None:
+        return None
+    if not isinstance(auth, str) or auth.lower() not in COLAB_AUTH_CHOICES:
+        raise BridgeError("settings.toml 的 colab.auth 无效；支持 oauth2 或 adc")
+    return auth.lower()
+
+
+def colab_auth_args(*, allow_missing_settings: bool = False) -> list[str]:
+    """返回传给 colab CLI 顶层的认证参数片段（如 ['--auth', 'adc']）。"""
+    auth = default_colab_auth(allow_missing_settings=allow_missing_settings)
+    return ["--auth", auth] if auth is not None else []
+
+
+def colab_cmd_hint(*args: str) -> str:
+    """生成附带当前 [colab].auth 的人类可读 colab CLI 示例命令。"""
+    try:
+        prefix = ["colab", *colab_auth_args(allow_missing_settings=True)]
+    except BridgeError:
+        prefix = ["colab"]
+    return " ".join([*prefix, *args])
 
 
 def expand(v: str) -> Path:

@@ -70,10 +70,12 @@ Agent 在向用户汇报任务执行结果时，输出报告必须包含以下�
 ## 4. 异常处理与诊断协议
 
 * **系统级观测**：`mlbridge ssh <SESSION_ID>` 每次只连接既有实例并输出 GPU、CPU/内存、进程、磁盘和产物大小；Agent 可执行 `mlbridge ssh <SESSION_ID> -- <命令...>` 读取其他系统指标（远端 `root` 权限，仅限可信 Agent）。SSH 断线/限流只表示本次观测失败；不可据此关机或判定训练失败。该接口不读项目业务日志、不依赖项目代码。
-* **诊断连接**：若任务失败，建议用户使用官方命令连接实例现场：
+* **诊断连接**：若任务失败，建议用户使用官方命令连接实例现场（若 `[colab].auth = "adc"`，需加 `--auth adc`）：
   ```bash
   colab ssh -s <SESSION_ID>
+  # ADC 认证模式：
+  colab --auth adc ssh -s <SESSION_ID>
   ```
-  *此官方命令在目标会话不存在时可能自动新建实例；先核对 `colab sessions`，严禁附加 `--rm` 旗标，以防 SSH 会话关闭时误删实例。常规观测优先使用 `mlbridge ssh`。*
+  *此官方命令在目标会话不存在时可能自动新建实例；先核对 `colab sessions`（ADC 模式为 `colab --auth adc sessions`），严禁附加 `--rm` 旗标，以防 SSH 会话关闭时误删实例。常规观测优先使用 `mlbridge ssh`。*
 * **日志提取**：优先调用 `mlbridge logs <SESSION_ID> --lines 200` 提取报错关键日志堆栈，不要下载全量日志文件。
 * **确认关机**：在排查完毕后，由用户确认再调用 `mlbridge stop <SESSION_ID>` 释放实例，防止持续计费。若 `watch` 返回 `stop_error`（退出码 1），应重试关停或手动核对实例状态，不能把成功结果当作已释放算力。

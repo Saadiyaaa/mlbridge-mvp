@@ -88,6 +88,7 @@ rclone_config = "~/.config/rclone/rclone.conf"
 [colab]
 default_gpu = "L4"        # 不传 --gpu 时使用；T4/L4/A100/H100/G4/CPU/NONE
 high_mem = false          # 不传 --high-mem/--no-high-mem 时使用
+# auth = "adc"            # 可选：oauth2 / adc（google-colab-cli 0.8+ 使用 ADC 认证时填写）
 ```
 
 已有的 `settings.toml` 可以直接追加 `[colab]`；缺省 GPU 为 `L4`，缺省内存机型为普通机型。命令行 `--gpu T4`、`--high-mem` 或 `--no-high-mem` 可覆盖相应配置。要申请 A100 高内存实例，可设置 `default_gpu = "A100"` 与 `high_mem = true`，或运行：
@@ -96,7 +97,7 @@ high_mem = false          # 不传 --high-mem/--no-high-mem 时使用
 mlbridge run image-project --job upstream --input <snapshot_id> --gpu A100 --high-mem
 ```
 
-`CPU`/`NONE` 创建不带 GPU 的实例；L4 只有一种内存机型，不接受 `--high-mem`。高内存实例需要 Colab Pro/Pro+ 权益，实际机型是否可用取决于账号和当时的资源。配置只在创建任务时读取，不会更改已有实例。
+`CPU`/`NONE` 创建不带 GPU 的实例；L4 只有一种内存机型，不接受 `--high-mem`。高内存实例需要 Colab Pro/Pro+ 权益，实际机型是否可用取决于账号和当时的资源。若 `google-colab-cli`（0.8+）改用 ADC 认证，须在 `[colab]` 中设置 `auth = "adc"`（`mlbridge` 会自动在所有 `colab` 子进程及 SSH `ProxyCommand` 顶层附加 `--auth adc`；`mlbridge doctor` 会汇报认证模式及 ADC 凭据文件存在性与权限，不输出内容）。`default_gpu`/`high_mem` 只在创建任务时读取，不会更改已有实例。
 
 ### 2. 注册项目
 ```bash
@@ -152,7 +153,7 @@ mlbridge run image-project --job upstream --input a48f93bc21e78491029c782138a0f9
 
 使用 `run --detach` 后须继续执行 `mlbridge watch <session>`（或手动 `mlbridge stop <session>`）；远端 Worker 不主动关停实例。若无人接管，实例可能持续计费。`watch --no-stop` 会保留成功实例，需自行关停。
 
-**实例分配守卫（默认上限 1）**：`run` 在 `colab new` 前通过 `colab sessions` 查询活跃实例；达到上限时拒绝分配。查询失败、超时或输出格式无法识别时也拒绝分配，请手动运行 `colab sessions` 确认后重试。上限取自 `settings.toml` 的 `[colab].max_active_sessions`（缺省 `1`；`0` 关闭并发上限检查），也可用 `--max-active-sessions <n>` 指定。无论上限如何，`--session` 名若已对应活跃实例都会被拒绝，避免分配失败时的回收操作停止该实例。守卫查询与分配之间存在竞态；本地锁（状态目录 `launch.lock` 和逐任务的 `<session>.lock`）只协调同机 MLBridge 进程，不约束其他工具或用户。守卫不恢复已消失实例及其 `/content` 数据。
+**实例分配守卫（默认上限 1）**：`run` 在 `colab new` 前通过 `colab sessions`（配置 `[colab].auth = "adc"` 时自动附加 `--auth adc`）查询活跃实例；达到上限时拒绝分配。查询失败、超时或输出格式无法识别时也拒绝分配，请手动运行 `colab sessions`（ADC 模式下为 `colab --auth adc sessions`）确认后重试。上限取自 `settings.toml` 的 `[colab].max_active_sessions`（缺省 `1`；`0` 关闭并发上限检查），也可用 `--max-active-sessions <n>` 指定。无论上限如何，`--session` 名若已对应活跃实例都会被拒绝，避免分配失败时的回收操作停止该实例。守卫查询与分配之间存在竞态；本地锁（状态目录 `launch.lock` 和逐任务的 `<session>.lock`）只协调同机 MLBridge 进程，不约束其他工具或用户。守卫不恢复已消失实例及其 `/content` 数据。
 
 **心跳与本地状态**：远端 Worker 在 RUNNING/PUBLISHING 阶段按默认 300 秒的间隔刷新 `/content/mlbridge_state.json` 的 `heartbeat` 时间戳；状态写入由线程锁串行化。`watch` 将观测结果写入本地任务记录的 `last_known`；远端不可达时，`mlbridge status <session>` 报告 `UNREACHABLE` 并附带最后一次已知状态。终态（SUCCEEDED/FAILED 及 error/snapshot_id）另存到本地 `diagnostics/<session>.json`（0600）。诊断文件记录远端上报结果，不验证输出数据完整性；可用 `mlbridge artifacts` 核对 restic 快照。VM 消失后 `/content` 不可恢复。诊断文件不上传、不含凭据；如需异地保存请自行处理，勿在日志中记录凭据。
 
@@ -196,7 +197,7 @@ mlbridge ssh <session> -- nvidia-smi              # 自定义系统命令
 mlbridge ssh <session> -- ps -eo pid,stat,comm    # 一次性进程查询
 ```
 
-自定义命令在远端以 `root` 权限执行，只允许可信 Agent 使用；不要在命令行输出凭据。默认快照不读取项目日志正文，不打印进程 argv，只展示文件数量/大小与运行指标；输出目录扫描最多取 20 个配置目录，每目录扫描至多 5000 项、约 2 秒，结果可能标为 `partial`。每次调用退出后不主动关停实例。需要已有 ed25519/ECDSA SSH 私钥（优先查找 `~/.config/mlbridge/ssh/id_ed25519`，随后 `~/.ssh/id_ed25519` 或 `id_ecdsa`）；没有时可在项目外生成专用密钥：`mkdir -p -m 700 ~/.config/mlbridge/ssh && ssh-keygen -q -t ed25519 -N '' -f ~/.config/mlbridge/ssh/id_ed25519`，或用 `--identity` 指定现有密钥。命令本身不会生成密钥；OpenSSH、google-colab-cli 0.7.4 及可用的 Colab SSH 服务为前提。
+自定义命令在远端以 `root` 权限执行，只允许可信 Agent 使用；不要在命令行输出凭据。默认快照不读取项目日志正文，不打印进程 argv，只展示文件数量/大小与运行指标；输出目录扫描最多取 20 个配置目录，每目录扫描至多 5000 项、约 2 秒，结果可能标为 `partial`。每次调用退出后不主动关停实例。需要已有 ed25519/ECDSA SSH 私钥（优先查找 `~/.config/mlbridge/ssh/id_ed25519`，随后 `~/.ssh/id_ed25519` 或 `id_ecdsa`）；没有时可在项目外生成专用密钥：`mkdir -p -m 700 ~/.config/mlbridge/ssh && ssh-keygen -q -t ed25519 -N '' -f ~/.config/mlbridge/ssh/id_ed25519`，或用 `--identity` 指定现有密钥。命令本身不会生成密钥；OpenSSH、google-colab-cli 0.7.4+（已在 0.8.1 复核）及可用的 Colab SSH 服务为前提。
 
 观测命令只从本地 Colab CLI 已有会话记录中选择实例，临时隔离会话 token 并清理；会话不存在时拒绝，**不自动创建或续建计费实例**。SSH 连通失败、限流或超时只说明本次观测失败，不代表 Worker 已失败；`ssh` 不会自动 `stop`。Agent 应按授权策略判定任务结束，并显式调用 `mlbridge stop <session>` 后确认实例释放。默认 SSH 使用每次临时 known_hosts（`accept-new`），并非长期主机身份验证；请勿在不可信网络/实例上放宽安全假设。
 

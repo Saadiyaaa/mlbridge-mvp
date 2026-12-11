@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -11,7 +12,8 @@ from . import __version__
 from .checkpoints import discover_checkpoints
 from .colab_runner import get_local, get_status, launch, logs, shutdown, watch
 from .ssh_observe import ssh_observe
-from .core import (BridgeError, config_dir, expand, fetch, git_commit,
+from .core import (BridgeError, colab_cmd_hint, config_dir,
+                   default_colab_auth, expand, fetch, git_commit,
                    job_spec, new_settings, proc, project, publish, register,
                    repo_url, restic, secret_env, settings,
                    restic_overwrite_supported)
@@ -123,7 +125,7 @@ def _run_batch_cli(args) -> int:
                          on_assign=on_assign,
                          on_assign_abort=on_assign_abort)
         print('批任务已独立启动，session:', session, flush=True)
-        print(f'调试：colab ssh -s {session} （不要用 --rm）', flush=True)
+        print(f'调试：{colab_cmd_hint("ssh", "-s", session)} （不要用 --rm）', flush=True)
         if args.detach:
             print(f'稍后执行 mlbridge watch {session}（批模式：自动从本地记录'
                   '读取批计划逐单元对账）；完成且全部确定成功时才自动释放。',
@@ -177,6 +179,33 @@ def _make_on_assign(plan, attempt_by_uid):
     return on_assign, on_assign_abort
 
 
+def _adc_credentials_path() -> Path:
+    override = os.environ.get('GOOGLE_APPLICATION_CREDENTIALS')
+    if override:
+        return Path(override).expanduser()
+    gcloud_dir = os.environ.get('CLOUDSDK_CONFIG')
+    if gcloud_dir:
+        return Path(gcloud_dir).expanduser() / 'application_default_credentials.json'
+    return Path.home() / '.config' / 'gcloud' / 'application_default_credentials.json'
+
+
+def _colab_auth_status() -> str:
+    """doctor 用的 Colab 认证模式摘要：只报模式与 ADC 文件存在性/权限，绝不输出凭据内容。"""
+    try:
+        auth = default_colab_auth(allow_missing_settings=True)
+    except BridgeError as exc:
+        return f'INVALID ({exc})'
+    if auth is None:
+        return 'default (未配置 [colab].auth，沿用 colab CLI 默认 oauth2)'
+    if auth != 'adc':
+        return auth
+    cred = _adc_credentials_path()
+    if not cred.is_file():
+        return f'adc (凭据 {cred}: MISSING)'
+    mode = oct(cred.stat().st_mode & 0o777)
+    return f'adc (凭据 {cred}: EXISTS [{mode}])'
+
+
 def execute(args):
     a = args.action
     if a == 'init':
@@ -196,6 +225,7 @@ def execute(args):
             pw = expand(s['password_file'])
             mode = oct(pw.stat().st_mode & 0o777) if pw.is_file() else '-'
             print('restic password file:', 'EXISTS' if pw.is_file() else 'MISSING', mode)
+            print('colab 认证模式:', _colab_auth_status())
             if shutil.which('rclone') and expand(s['rclone_config']).is_file():
                 # 只捕获 BridgeError（rclone 退出码非零/超时等运行时失败）；
                 # 编程错误（NameError/KeyError 等）绝不能被伪装成“网络未连通”。
@@ -262,7 +292,7 @@ def execute(args):
                          allow_empty_input=args.allow_empty_input,
                          max_active_sessions=args.max_active_sessions)
         print('任务已独立启动，session:', session, flush=True)
-        print(f'调试：colab ssh -s {session} （不要用 --rm）', flush=True)
+        print(f'调试：{colab_cmd_hint("ssh", "-s", session)} （不要用 --rm）', flush=True)
         if not args.detach:
             print('监视状态直到完成；Ctrl-C 不会故意停止远端训练。', flush=True)
             result = watch(session)

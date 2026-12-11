@@ -18,7 +18,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .core import (BridgeError, default_gpu, default_high_mem,
+from .core import (BridgeError, colab_auth_args, colab_cmd_hint,
+                   default_gpu, default_high_mem,
                    default_max_active_sessions, expand, git_commit,
                    GPU_CHOICES, job_spec, proc, ProcessTimeout, project,
                    repo_url, settings, secret_env, SNAPSHOT, state_dir)
@@ -249,7 +250,8 @@ def _echo(result: subprocess.CompletedProcess) -> None:
 
 
 def cli(*args, capture=False, timeout=None):
-    return proc(['colab', *args], capture=capture, timeout=timeout)
+    return proc(['colab', *colab_auth_args(), *args], capture=capture,
+                timeout=timeout)
 
 
 def cli_retry(*args, capture=False, timeout, attempts=STAGE_ATTEMPTS,
@@ -322,7 +324,7 @@ def check_single_active(own: str, limit: int, active: list[str] | None = None) -
     if len(others) >= limit:
         raise BridgeError(
             f'单实例策略拒绝分配（max_active_sessions={limit}）：'
-            f'已有活跃 session {others}。请先用 `colab sessions` / `mlbridge status` '
+            f'已有活跃 session {others}。请先用 `{colab_cmd_hint("sessions")}` / `mlbridge status` '
             f'确认这些实例是否还在使用；确认后用 `mlbridge stop <session>` 手动释放，'
             f'再重新提交。不要盲目重试本命令；本工具不会代替你停止任何实例。')
     return others
@@ -971,7 +973,8 @@ def launch(name: str, job: str, inputs: list[str], gpu: str | None = None,
                 shutdown(session)
             except BridgeError:
                 pass
-            print(f'[mlbridge] 分配失败或超时；若实例实际已创建请用 colab sessions '
+            print(f'[mlbridge] 分配失败或超时；若实例实际已创建请用 '
+                  f'{colab_cmd_hint("sessions")} '
                   f'检查并 mlbridge stop {session}。', file=sys.stderr, flush=True)
             raise
         if on_assign is not None:

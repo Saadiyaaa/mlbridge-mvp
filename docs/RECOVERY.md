@@ -290,7 +290,7 @@ reconcile/commit，再对仍未决单元尝试放弃）。接入点：
 台账是控制器的本地事实记录；本工具从不提供 force reset。对齐失败或
 未决 attempt 的人工解锁步骤（按顺序）：
 
-1. **确认实例事实**：`mlbridge status <session>` / `colab sessions`。
+1. **确认实例事实**：`mlbridge status <session>` / `colab sessions`（ADC 认证模式为 `colab --auth adc sessions`）。
    UNREACHABLE 只表示 VM/传输不可达，绝不等于任务失败（status 会一并
    显示消失前最后的 `last_known`）。实例仍活跃且想让任务继续 →
    `mlbridge watch <session>`（批模式自动从本地任务记录读取批计划逐
@@ -327,7 +327,7 @@ reconcile/commit，再对仍未决单元尝试放弃）。接入点：
      全该 attempt 的 `result`（snapshot/manifest_sha256 等必须真实
      来自该 attempt 的发布产物）；不确定时保持未决，绝不编造。
 4. **controller/alignment-abort 证据本身有误时**（例如 stop 回执丢失
-   导致误报停止）：人工核对本地任务记录、`colab sessions` 与步骤 1
+   导致误报停止）：人工核对本地任务记录、`colab sessions`（ADC 模式下加 `--auth adc`）与步骤 1
    的事实，确认后同样按第 3 步人工改写为准确事实；未确认前保持原样。
 
 任何步骤都不得伪造远端终态或把“资源失联”写成 task_failed；无法
